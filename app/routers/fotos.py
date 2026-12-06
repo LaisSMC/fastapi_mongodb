@@ -1,3 +1,4 @@
+import base64
 import io
 import os
 import re
@@ -20,20 +21,25 @@ security = HTTPBearer()
 
 # Configurações JWT (validação local assimétrica RS256)
 JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "RS256")
-JWT_PUBLIC_KEY = os.getenv("JWT_PUBLIC_KEY", "").replace("\\n", "\n")
+_RAW_PUBLIC_KEY = os.getenv("JWT_PUBLIC_KEY", "").strip()
+JWT_PUBLIC_KEY = (
+    base64.b64decode(_RAW_PUBLIC_KEY).decode("utf-8")
+    if _RAW_PUBLIC_KEY and not _RAW_PUBLIC_KEY.startswith("-----BEGIN")
+    else _RAW_PUBLIC_KEY.replace("\\n", "\n")
+)
 
 # Configurações SeaweedFS (S3) - Instância exclusiva de ESCRITA (admin_writer)
-SEAWEED_ENDPOINT = os.getenv("SEAWEED_ENDPOINT", "http://seaweedfs:8333")
-SEAWEED_BUCKET = os.getenv("SEAWEED_BUCKET", "fotos-estufa")
-SEAWEED_WRITE_KEY = os.getenv("SEAWEED_WRITE_KEY")
-SEAWEED_WRITE_SECRET = os.getenv("SEAWEED_WRITE_SECRET")
+SEAWEED_ENDPOINT = os.getenv("SEAWEED_ENDPOINT", "http://seaweedfs:8333").strip()
+SEAWEED_BUCKET = os.getenv("SEAWEED_BUCKET", "fotos-estufa").strip()
+SEAWEED_WRITE_KEY = (os.getenv("SEAWEED_WRITE_KEY") or "").strip()
+SEAWEED_WRITE_SECRET = (os.getenv("SEAWEED_WRITE_SECRET") or "").strip()
 
 s3_writer_client = boto3.client(
     "s3",
     endpoint_url=SEAWEED_ENDPOINT,
     aws_access_key_id=SEAWEED_WRITE_KEY,
     aws_secret_access_key=SEAWEED_WRITE_SECRET,
-    config=Config(signature_version="s3v4"),
+    config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
     region_name="us-east-1",
 )
 
@@ -83,7 +89,7 @@ def require_admin_token(
 
 
 def extrair_exif_datetime(img: Image.Image) -> datetime:
-    """Extrai DateTimeOriginal (tag 36867) do EXIF da câmera nativa."""
+    """Extrai DateTimeOriginal (raiz ou Sub-IFD 0x8769) e respeita OffsetTimeOriginal."""
     exif = img.getexif()
     if not exif:
         raise HTTPException(
@@ -91,17 +97,24 @@ def extrair_exif_datetime(img: Image.Image) -> datetime:
             detail="Imagem sem metadados EXIF. Envie uma foto original JPEG da câmera.",
         )
 
-    # Tag 36867 = DateTimeOriginal
-    raw_dt = exif.get(36867)
+    sub_ifd = exif.get_ifd(0x8769) if 0x8769 in exif else {}
+    raw_dt = sub_ifd.get(36867) or exif.get(36867) or exif.get(306)
     if not raw_dt:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Metadado EXIF DateTimeOriginal ausente na imagem.",
         )
 
+    offset_str = sub_ifd.get(36881) or sub_ifd.get(36880)  # OffsetTimeOriginal / OffsetTime
+
     try:
-        dt = datetime.strptime(str(raw_dt), "%Y:%m:%d %H:%M:%S").replace(tzinfo=timezone.utc)
-        return dt
+        dt_naive = datetime.strptime(str(raw_dt).strip(), "%Y:%m:%d %H:%M:%S")
+        if offset_str:
+            dt_local = datetime.fromisoformat(
+                f"{dt_naive.strftime('%Y-%m-%dT%H:%M:%S')}{str(offset_str).strip()}"
+            )
+            return dt_local.astimezone(timezone.utc)
+        return dt_naive.replace(tzinfo=timezone.utc)
     except ValueError:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -110,10 +123,12 @@ def extrair_exif_datetime(img: Image.Image) -> datetime:
 
 
 def garantir_bucket_existe() -> None:
-    try:
-        s3_writer_client.head_bucket(Bucket=SEAWEED_BUCKET)
-    except ClientError:
-        s3_writer_client.create_bucket(Bucket=SEAWEED_BUCKET)
+    buckets = [b["Name"] for b in s3_writer_client.list_buckets().get("Buckets", [])]
+    if SEAWEED_BUCKET not in buckets:
+        s3_writer_client.create_bucket(
+            Bucket=SEAWEED_BUCKET,
+            CreateBucketConfiguration={"LocationConstraint": "us-east-1"},
+        )
 
 
 def executar_pipeline_visao(img: Image.Image) -> tuple[list[str], str]:
