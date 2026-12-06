@@ -1,7 +1,10 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from app.routers import fotos
 
 app = FastAPI(title="API de Visão Computacional e Consulta")
+
+app.include_router(fotos.router)
 
 app.add_middleware(
     CORSMiddleware,
