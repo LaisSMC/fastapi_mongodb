@@ -11,7 +11,7 @@ Sistema containerizado em **Docker** para monitoramento de cultivo em estufa, de
 - **API de Visão Computacional e Consulta (Python 3.11 + FastAPI):** Valida tokens localmente via `JWT_PUBLIC_KEY`, extrai metadados EXIF das fotos, detecta objetos com **YOLOv8n** (`cup`, `vase`, `potted plant`), executa OCR condicional em português (**Tesseract**) e cruza fotos com medições climáticas.
 - **InfluxDB 2 OSS:** Banco de séries temporais que armazena leituras simuladas de 10 em 10 minutos (`temperature`, `humidity`, `pressure`, `rssi`) no bucket `horticultura`.
 - **SeaweedFS (API S3):** Armazenamento distribuído de objetos para as imagens JPEG originais e seus metadados (`captured-at`, `yolo-objects`, `ocr-text`), com credenciais isoladas de escrita (`admin_writer`) e leitura (`client_reader`).
-- **Front-end Web (HTML/JS) & Bruno:** Interface web para login, consulta por período e upload administrativo, acompanhada de coleção de testes no Bruno.
+- **Front-end Web (HTML/CSS/JS):** Interface web para login, cadastro de clientes, consulta por período (com exibição em horário local) e upload/exclusão administrativa.
 
 ---
 
@@ -69,13 +69,15 @@ Todas as requisições externas passam pelo **Nginx na porta 80 (`http://localho
 
 | Método | Rota | Acesso | Descrição |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/` | Público | Interface Web (Login, Consulta de Período e Upload Admin). |
+| `GET` | `/` | Público | Interface Web (Login, Cadastro de Cliente, Consulta de Período e Upload/Exclusão Admin). |
 | `POST` | `/api/auth/register` | Público | Cadastra usuário (`name`, `email`, `password`, `role`: `"admin"` ou `"cliente"`). |
 | `POST` | `/api/auth/login` | Público | Autentica o usuário e retorna o `access_token` (JWT RS256). |
 | `GET` | `/api/auth/verify` | Autenticado | Valida o token JWT enviado em `Authorization: Bearer <token>`. |
 | `POST` | `/api/auth/logout` | Autenticado | Revoga o token atual na *blacklist* do MongoDB. |
 | `POST` | `/api/fotos/upload` | Apenas `admin` | Recebe foto JPEG, extrai EXIF, roda YOLOv8 + Tesseract e salva no SeaweedFS (retorna `403` para `cliente`). |
 | `GET` | `/api/consulta` | `cliente` ou `admin` | Consulta por período (`inicio` e `fim` ISO-8601) cruzando leituras do InfluxDB e fotos do SeaweedFS. |
+| `GET` | `/api/consulta/imagem/{s3_key}` | `cliente` ou `admin` | Retorna a imagem JPEG armazenada no SeaweedFS. |
+| `DELETE` | `/api/consulta/fotos/{s3_key}` | Apenas `admin` | Remove uma foto do SeaweedFS (retorna `403` para `cliente`). |
 
 ---
 
