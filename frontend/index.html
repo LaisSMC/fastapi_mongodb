@@ -1,5 +1,134 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
-<head><meta charset="UTF-8"><title>Monitoramento Estufa</title></head>
-<body><h1>Gateway Nginx Operacional</h1></body>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Horticultura — Visão & Telemetria</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+          <polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon>
+          <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+          <line x1="12" y1="22.08" x2="12" y2="12"></line>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1>HORTICULTURA <span class="brand-divider">//</span> VISÃO & TELEMETRIA</h1>
+        <span class="brand-sub">Bucket: horticultura · Storage: SeaweedFS</span>
+      </div>
+    </div>
+
+    <div id="user-bar" class="user-bar hidden">
+      <div class="user-chip">
+        <span id="user-avatar" class="user-avatar">C</span>
+        <span id="user-email" class="user-email"></span>
+        <span id="user-role" class="role-pill">CLIENTE</span>
+      </div>
+      <button id="btn-logout" type="button" class="btn-ghost-danger">Sair</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <!-- TELA DE LOGIN / CADASTRO -->
+    <section id="auth-section" class="card auth-card">
+      <div class="auth-header">
+        <span class="eyebrow">AUTENTICAÇÃO RS256</span>
+        <h2 id="auth-title">Entrar no Sistema</h2>
+      </div>
+
+      <div id="name-field" class="field auth-field hidden">
+        <label for="name">Nome</label>
+        <input id="name" type="text" placeholder="Seu nome completo" />
+      </div>
+
+      <div class="field auth-field">
+        <label for="email">E-mail</label>
+        <input id="email" type="email" value="admin@teste.com" placeholder="usuario@exemplo.com" />
+      </div>
+
+      <div class="field auth-field-last">
+        <label for="password">Senha</label>
+        <input id="password" type="password" value="123456" placeholder="Sua senha" />
+      </div>
+
+      <div class="row">
+        <button id="btn-auth" type="button" class="btn-primary">Entrar</button>
+        <button id="btn-toggle-auth" type="button" class="btn-secondary">Criar conta</button>
+      </div>
+      <div id="auth-msg" class="msg"></div>
+    </section>
+
+    <!-- PAINEL PRINCIPAL -->
+    <main id="app-section" class="hidden">
+      <!-- UPLOAD (APENAS ADMIN) -->
+      <section id="upload-section" class="card card-accent-purple hidden">
+        <div class="card-header">
+          <h2>Pipeline de Ingestão — YOLOv8 + OCR</h2>
+          <span class="tag-admin">Acesso Admin</span>
+        </div>
+        <div class="row">
+          <div class="field">
+            <label for="foto-input">Imagem JPEG original (com metadados EXIF DateTimeOriginal)</label>
+            <input id="foto-input" type="file" accept="image/jpeg,image/jpg" />
+          </div>
+          <button id="btn-upload" type="button" class="btn-purple">Processar e Enviar</button>
+        </div>
+        <div id="upload-msg" class="msg"></div>
+      </section>
+
+      <!-- CONSULTA INTEGRADA -->
+      <section class="card">
+        <div class="card-header">
+          <h2>Data Explorer — Consulta Integrada (Fotos + Sensores ±5 min)</h2>
+          <span class="status-dot">Sincronizado</span>
+        </div>
+
+        <div class="query-bar">
+          <div class="field">
+            <label for="inicio">Início (Horário Local)</label>
+            <input id="inicio" type="datetime-local" value="2026-12-06T17:00" />
+          </div>
+          <div class="field">
+            <label for="fim">Fim (Horário Local)</label>
+            <input id="fim" type="datetime-local" value="2026-12-06T19:00" />
+          </div>
+          <button id="btn-consultar" type="button" class="btn-primary">Submit Query</button>
+        </div>
+        <div id="consulta-msg" class="msg"></div>
+
+        <div id="resumo-box" class="summary hidden"></div>
+
+        <div class="section-block">
+          <h3 class="section-subtitle">Registros Visuais & Telemetria Pareada</h3>
+          <div id="fotos-grid" class="grid-fotos"></div>
+        </div>
+
+        <div class="section-block">
+          <h3 class="section-subtitle">Série Temporal Completa (InfluxDB 2)</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Data/Hora (Local)</th>
+                  <th>Sensor ID</th>
+                  <th>Temperatura (°C)</th>
+                  <th>Umidade (%)</th>
+                  <th>Pressão (hPa)</th>
+                  <th>RSSI (dBm)</th>
+                </tr>
+              </thead>
+              <tbody id="medicoes-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
 </html>
