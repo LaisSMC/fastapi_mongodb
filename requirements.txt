@@ -5,3 +5,9 @@ pydantic[email]==2.10.4
 pydantic-settings==2.7.1
 PyJWT[crypto]==2.10.1
 bcrypt==4.2.1
+boto3==1.35.99
+python-multipart==0.0.20
+Pillow==11.1.0
+ultralytics==8.3.55
+pytesseract==0.3.13
+influxdb-client==1.48.0
