@@ -13,8 +13,8 @@ from botocore.client import Config
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from PIL import Image
 from ultralytics import YOLO
+from pytesseract import Output
 
 router = APIRouter(prefix="/api/fotos", tags=["Fotos e Visão Computacional"])
 security = HTTPBearer()
@@ -131,6 +131,79 @@ def garantir_bucket_existe() -> None:
         )
 
 
+def _preparar_roi_ocr(recorte: Image.Image) -> Image.Image:
+    """Prepara a região da etiqueta para leitura pelo Tesseract."""
+
+    cinza = recorte.convert("L")
+
+    # Normaliza a largura para 800 pixels
+    if cinza.width != 800:
+        nova_altura = max(1, int(cinza.height * 800 / cinza.width))
+        cinza = cinza.resize(
+            (800, nova_altura),
+            Image.Resampling.LANCZOS
+        )
+
+    # Aumenta o contraste
+    cinza = ImageEnhance.Contrast(cinza).enhance(2.0)
+
+    # Salva a imagem tratada para depuração
+    cinza.save("/tmp/roi_ocr_debug.png")
+
+    return cinza
+
+
+def _rodar_ocr_melhorado(recorte: Image.Image) -> str:
+    """
+    Executa OCR em diferentes configurações.
+    Considera somente palavras com confiança igual ou superior a 60.
+    """
+
+    candidatos = []
+
+    preparado = _preparar_roi_ocr(recorte)
+
+    # Testa imagem normal e invertida
+    for variante in (preparado, ImageOps.invert(preparado)):
+
+        # Testa os modos de segmentação
+        for psm in ("6", "11"):
+
+            dados = pytesseract.image_to_data(
+                variante,
+                lang="por",
+                config=f"--psm {psm}",
+                output_type=Output.DICT
+            )
+
+            palavras = []
+
+            for i, palavra in enumerate(dados["text"]):
+                palavra = palavra.strip()
+
+                try:
+                    confianca = float(dados["conf"][i])
+                except (ValueError, TypeError):
+                    continue
+
+                if confianca >= 60 and re.search(
+                    r"[A-Za-zÀ-ÿ0-9]",
+                    palavra
+                ):
+                    palavras.append(palavra)
+
+                    candidatos.append({
+                        "texto": palavra,
+                        "confianca": confianca,
+                        "psm": psm
+                    })
+
+            if palavras:
+                texto = " ".join(palavras)
+                return texto
+
+    return ""
+
 def executar_pipeline_visao(img: Image.Image) -> tuple[list[str], str]:
     """
     Executa YOLOv8n filtrando cup, vase e potted plant.
@@ -160,12 +233,32 @@ def executar_pipeline_visao(img: Image.Image) -> tuple[list[str], str]:
                 x2 = min(largura, x2 + 5)
                 y2 = min(altura, y2 + 5)
 
+                
                 if x2 > x1 and y2 > y1:
                     roi = img.crop((x1, y1, x2, y2))
-                    texto_bruto = pytesseract.image_to_string(roi, lang="por")
-                    texto_limpo = " ".join(texto_bruto.split()).strip()
+
+                    # Seleciona os 25% finais da região detectada pelo YOLO.
+                    # A etiqueta está localizada na parte inferior da imagem.
+                    inicio_etiqueta = int(roi.height * 0.75)
+
+                    roi_inferior = roi.crop(
+                        (0, inicio_etiqueta, roi.width, roi.height)
+                    )
+
+                    # Salva o recorte para verificar se a etiqueta foi isolada.
+                    roi_inferior.save("/tmp/roi_etiqueta_debug.png")
+
+                    # Executa OCR na região da etiqueta.
+                    texto_limpo = _rodar_ocr_melhorado(roi_inferior)
+                                        
+
+                    # Primeiro testa a região que já funcionou
+                    # no experimento isolado.
+                    texto_limpo = _rodar_ocr_melhorado(roi_inferior)
+
                     if texto_limpo:
                         textos_ocr.append(texto_limpo)
+
 
     ocr_final = " | ".join(dict.fromkeys(textos_ocr)) if textos_ocr else ""
     return objetos_detectados, ocr_final
