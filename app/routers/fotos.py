@@ -13,7 +13,7 @@ from botocore.client import Config
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from PIL import Image, ImageEnhance, ImageOps
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 from pytesseract import Output
 from ultralytics import YOLO
 
@@ -136,75 +136,75 @@ def _preparar_roi_ocr(recorte: Image.Image) -> Image.Image:
     """Prepara a região da etiqueta para leitura pelo Tesseract."""
     cinza = ImageOps.autocontrast(recorte.convert("L"))
 
-    # Normaliza a largura para 800 pixels
-    if cinza.width != 800:
-        nova_altura = max(1, int(cinza.height * 800 / cinza.width))
+    # Normaliza a largura para 1000 pixels para preservar etiquetas pequenas
+    if cinza.width != 1000:
+        nova_altura = max(1, int(cinza.height * 1000 / cinza.width))
         cinza = cinza.resize(
-            (800, nova_altura),
+            (1000, nova_altura),
             Image.Resampling.LANCZOS,
         )
 
-    # Aumenta o contraste e adiciona margem branca para o Tesseract
+    # Suaviza a textura granulada do vaso e une traços de caneta
+    cinza = cinza.filter(ImageFilter.SMOOTH)
     cinza = ImageEnhance.Contrast(cinza).enhance(2.0)
-    cinza = ImageOps.expand(cinza, border=20, fill=255)
+    cinza = ImageOps.expand(cinza, border=24, fill=255)
 
-    # Salva a imagem tratada para depuração
     cinza.save("/tmp/roi_ocr_debug.png")
-
     return cinza
 
 
 def _rodar_ocr_melhorado(recorte: Image.Image) -> str:
     """
-    Executa OCR em diferentes configurações.
-    Considera somente palavras válidas com confiança igual ou superior a 60
-    e escolhe a leitura de maior confiança média.
+    Executa OCR em bloco (--psm 6), linha (--psm 7) e texto esparso (--psm 11),
+    filtrando ruído de 1 caractere e palavras curtas de baixa confiança.
     """
     melhor_texto = ""
     melhor_score = 0.0
 
     preparado = _preparar_roi_ocr(recorte)
 
-    # Testa imagem normal e invertida
-    for variante in (preparado, ImageOps.invert(preparado)):
-        # Testa os modos de segmentação
-        for psm in ("6", "11"):
-            dados = pytesseract.image_to_data(
-                variante,
-                lang="por",
-                config=f"--psm {psm}",
-                output_type=Output.DICT,
+    for psm in ("6", "7", "11"):
+        dados = pytesseract.image_to_data(
+            preparado,
+            lang="por",
+            config=f"--psm {psm}",
+            output_type=Output.DICT,
+        )
+
+        palavras = []
+        confiancas = []
+
+        for i, palavra in enumerate(dados["text"]):
+            palavra_limpa = re.sub(
+                r"^[^A-Za-zÀ-ÿ0-9]+|[^A-Za-zÀ-ÿ0-9-]+$",
+                "",
+                palavra.strip(),
             )
+            # Descarta qualquer token de 1 caractere (evita falsos-positivos como "3")
+            if len(palavra_limpa) < 2:
+                continue
 
-            palavras = []
-            confiancas = []
+            try:
+                confianca = float(dados["conf"][i])
+            except (ValueError, TypeError):
+                continue
 
-            for i, palavra in enumerate(dados["text"]):
-                palavra_limpa = re.sub(
-                    r"^[^A-Za-zÀ-ÿ0-9]+|[^A-Za-zÀ-ÿ0-9-]+$",
-                    "",
-                    palavra.strip(),
-                )
-                if not palavra_limpa:
-                    continue
-                # Descarta ruído de 1 letra solta (mantém números isolados)
-                if len(palavra_limpa) == 1 and not palavra_limpa.isdigit():
-                    continue
+            if confianca >= 72 and re.search(r"[A-Za-zÀ-ÿ0-9]", palavra_limpa):
+                palavras.append(palavra_limpa)
+                confiancas.append(confianca)
 
-                try:
-                    confianca = float(dados["conf"][i])
-                except (ValueError, TypeError):
-                    continue
+        if palavras:
+            texto_candidato = " ".join(palavras)
+            conf_media = sum(confiancas) / len(confiancas)
 
-                if confianca >= 60 and re.search(r"[A-Za-zÀ-ÿ0-9]", palavra_limpa):
-                    palavras.append(palavra_limpa)
-                    confiancas.append(confianca)
+            # Bloqueia palavras curtas isoladas (ex: "men") geradas por ranhuras do vaso
+            if len(palavras) == 1 and len(texto_candidato) <= 3 and conf_media < 88:
+                continue
 
-            if palavras:
-                score = (sum(confiancas) / len(confiancas)) + len("".join(palavras))
-                if score > melhor_score:
-                    melhor_score = score
-                    melhor_texto = " ".join(palavras)
+            score = conf_media + len("".join(palavras))
+            if score > melhor_score:
+                melhor_score = score
+                melhor_texto = texto_candidato
 
     return melhor_texto
 
@@ -212,7 +212,7 @@ def _rodar_ocr_melhorado(recorte: Image.Image) -> str:
 def executar_pipeline_visao(img: Image.Image) -> tuple[list[str], str]:
     """
     Executa YOLOv8n filtrando cup, vase e potted plant.
-    Aciona Tesseract OCR (lang='por') apenas na ROI se alguma classe alvo for detectada.
+    Aciona Tesseract OCR (lang='por') apenas na região do recipiente.
     """
     model = get_yolo_model()
     resultados = model.predict(source=img, verbose=False)
@@ -231,32 +231,39 @@ def executar_pipeline_visao(img: Image.Image) -> tuple[list[str], str]:
                 if nome_classe not in objetos_detectados:
                     objetos_detectados.append(nome_classe)
 
-                # Recorte da Região de Interesse (ROI) com pequena margem
+                # Margem extra na base para não cortar etiquetas penduradas sob o vaso
                 x1, y1, x2, y2 = [int(coord) for coord in box.xyxy[0].tolist()]
-                x1 = max(0, x1 - 5)
-                y1 = max(0, y1 - 5)
-                x2 = min(largura, x2 + 5)
-                y2 = min(altura, y2 + 5)
+                margem_inf = max(25, int((y2 - y1) * 0.08))
+                x1 = max(0, x1 - 12)
+                y1 = max(0, y1 - 8)
+                x2 = min(largura, x2 + 12)
+                y2 = min(altura, y2 + margem_inf)
 
                 if x2 > x1 and y2 > y1:
                     roi = img.crop((x1, y1, x2, y2))
 
-                    # Testa primeiro a metade inferior (região do vaso/etiqueta)
-                    # e, se não encontrar texto, testa a ROI inteira do objeto
-                    inicio_etiqueta = int(roi.height * 0.45)
-                    roi_inferior = roi.crop(
+                    # Em 'potted plant', descarta apenas os 25% superiores (folhas/espinhos)
+                    # para não cortar etiquetas coladas na borda superior do vaso (ex: "FLOR")
+                    inicio_etiqueta = (
+                        int(roi.height * 0.25) if nome_classe == "potted plant" else 0
+                    )
+                    roi_etiqueta = roi.crop(
                         (0, inicio_etiqueta, roi.width, roi.height)
                     )
-                    roi_inferior.save("/tmp/roi_etiqueta_debug.png")
+                    roi_etiqueta.save("/tmp/roi_etiqueta_debug.png")
 
-                    texto_limpo = _rodar_ocr_melhorado(roi_inferior)
-                    if not texto_limpo:
-                        texto_limpo = _rodar_ocr_melhorado(roi)
-
+                    texto_limpo = _rodar_ocr_melhorado(roi_etiqueta)
                     if texto_limpo:
                         textos_ocr.append(texto_limpo)
 
-    ocr_final = " | ".join(dict.fromkeys(textos_ocr)) if textos_ocr else ""
+    # Ordena do maior texto para o menor e descarta fragmentos já contidos em outra leitura
+    textos_ordenados = sorted(dict.fromkeys(textos_ocr), key=len, reverse=True)
+    textos_filtrados: list[str] = []
+    for txt in textos_ordenados:
+        if not any(txt.lower() in existente.lower() for existente in textos_filtrados):
+            textos_filtrados.append(txt)
+
+    ocr_final = " | ".join(textos_filtrados) if textos_filtrados else ""
     return objetos_detectados, ocr_final
 
 
