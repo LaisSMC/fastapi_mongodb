@@ -13,7 +13,8 @@ from botocore.client import Config
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from PIL import Image
+from PIL import Image, ImageEnhance, ImageOps
+from pytesseract import Output
 from ultralytics import YOLO
 
 router = APIRouter(prefix="/api/fotos", tags=["Fotos e Visão Computacional"])
@@ -131,6 +132,83 @@ def garantir_bucket_existe() -> None:
         )
 
 
+def _preparar_roi_ocr(recorte: Image.Image) -> Image.Image:
+    """Prepara a região da etiqueta para leitura pelo Tesseract."""
+    cinza = ImageOps.autocontrast(recorte.convert("L"))
+
+    # Normaliza a largura para 800 pixels
+    if cinza.width != 800:
+        nova_altura = max(1, int(cinza.height * 800 / cinza.width))
+        cinza = cinza.resize(
+            (800, nova_altura),
+            Image.Resampling.LANCZOS,
+        )
+
+    # Aumenta o contraste e adiciona margem branca para o Tesseract
+    cinza = ImageEnhance.Contrast(cinza).enhance(2.0)
+    cinza = ImageOps.expand(cinza, border=20, fill=255)
+
+    # Salva a imagem tratada para depuração
+    cinza.save("/tmp/roi_ocr_debug.png")
+
+    return cinza
+
+
+def _rodar_ocr_melhorado(recorte: Image.Image) -> str:
+    """
+    Executa OCR em diferentes configurações.
+    Considera somente palavras válidas com confiança igual ou superior a 60
+    e escolhe a leitura de maior confiança média.
+    """
+    melhor_texto = ""
+    melhor_score = 0.0
+
+    preparado = _preparar_roi_ocr(recorte)
+
+    # Testa imagem normal e invertida
+    for variante in (preparado, ImageOps.invert(preparado)):
+        # Testa os modos de segmentação
+        for psm in ("6", "11"):
+            dados = pytesseract.image_to_data(
+                variante,
+                lang="por",
+                config=f"--psm {psm}",
+                output_type=Output.DICT,
+            )
+
+            palavras = []
+            confiancas = []
+
+            for i, palavra in enumerate(dados["text"]):
+                palavra_limpa = re.sub(
+                    r"^[^A-Za-zÀ-ÿ0-9]+|[^A-Za-zÀ-ÿ0-9-]+$",
+                    "",
+                    palavra.strip(),
+                )
+                if not palavra_limpa:
+                    continue
+                # Descarta ruído de 1 letra solta (mantém números isolados)
+                if len(palavra_limpa) == 1 and not palavra_limpa.isdigit():
+                    continue
+
+                try:
+                    confianca = float(dados["conf"][i])
+                except (ValueError, TypeError):
+                    continue
+
+                if confianca >= 60 and re.search(r"[A-Za-zÀ-ÿ0-9]", palavra_limpa):
+                    palavras.append(palavra_limpa)
+                    confiancas.append(confianca)
+
+            if palavras:
+                score = (sum(confiancas) / len(confiancas)) + len("".join(palavras))
+                if score > melhor_score:
+                    melhor_score = score
+                    melhor_texto = " ".join(palavras)
+
+    return melhor_texto
+
+
 def executar_pipeline_visao(img: Image.Image) -> tuple[list[str], str]:
     """
     Executa YOLOv8n filtrando cup, vase e potted plant.
@@ -162,8 +240,19 @@ def executar_pipeline_visao(img: Image.Image) -> tuple[list[str], str]:
 
                 if x2 > x1 and y2 > y1:
                     roi = img.crop((x1, y1, x2, y2))
-                    texto_bruto = pytesseract.image_to_string(roi, lang="por")
-                    texto_limpo = " ".join(texto_bruto.split()).strip()
+
+                    # Testa primeiro a metade inferior (região do vaso/etiqueta)
+                    # e, se não encontrar texto, testa a ROI inteira do objeto
+                    inicio_etiqueta = int(roi.height * 0.45)
+                    roi_inferior = roi.crop(
+                        (0, inicio_etiqueta, roi.width, roi.height)
+                    )
+                    roi_inferior.save("/tmp/roi_etiqueta_debug.png")
+
+                    texto_limpo = _rodar_ocr_melhorado(roi_inferior)
+                    if not texto_limpo:
+                        texto_limpo = _rodar_ocr_melhorado(roi)
+
                     if texto_limpo:
                         textos_ocr.append(texto_limpo)
 
@@ -207,8 +296,9 @@ async def upload_foto(
     captured_at_iso = dt_captura.strftime("%Y-%m-%dT%H:%M:%SZ")
     prefixo_arquivo = dt_captura.strftime("%Y-%m-%dT%H-%M-%S")
 
-    # 2. Executa YOLOv8n + Tesseract OCR condicional
-    img_rgb = img.convert("RGB")
+    # 2. Corrige orientação EXIF e executa YOLOv8n + Tesseract OCR condicional
+    img_orientada = ImageOps.exif_transpose(img)
+    img_rgb = img_orientada.convert("RGB")
     objetos_detectados, ocr_text = executar_pipeline_visao(img_rgb)
     yolo_objects_str = ",".join(objetos_detectados) if objetos_detectados else "none"
 
