@@ -1,4 +1,6 @@
 let modoCadastro = false;
+let fotosCarregadas = [];
+let classeAtiva = "todos";
 
 function parseJwt(token) {
   try {
@@ -18,6 +20,35 @@ function formatarDataLocal(isoString) {
     dateStyle: "short",
     timeStyle: "medium"
   });
+}
+
+function paraDatetimeLocalInput(date) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function aplicarAtalhoPeriodo(preset) {
+  const agora = new Date();
+  let inicio;
+
+  if (preset === "24h") {
+    inicio = new Date(agora.getTime() - 24 * 60 * 60 * 1000);
+  } else if (preset === "7d") {
+    inicio = new Date(agora.getTime() - 7 * 24 * 60 * 60 * 1000);
+  } else if (preset === "month") {
+    inicio = new Date(agora.getFullYear(), agora.getMonth(), 1, 0, 0, 0);
+  } else {
+    return;
+  }
+
+  document.getElementById("inicio").value = paraDatetimeLocalInput(inicio);
+  document.getElementById("fim").value = paraDatetimeLocalInput(agora);
+
+  document.querySelectorAll(".btn-chip").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.preset === preset);
+  });
+
+  consultar();
 }
 
 function extrairMensagemErro(data, fallback) {
@@ -254,6 +285,7 @@ async function consultar() {
     }
 
     msg.textContent = "";
+    fotosCarregadas = data.fotos || [];
     renderizarResultados(data, token);
   } catch {
     msg.className = "msg err";
@@ -261,8 +293,178 @@ async function consultar() {
   }
 }
 
-function renderizarResultados(data, token) {
+function renderizarCardsFotos(token) {
   const role = parseJwt(token).role || "cliente";
+  const grid = document.getElementById("fotos-grid");
+
+  const filtradas =
+    classeAtiva === "todos"
+      ? fotosCarregadas
+      : fotosCarregadas.filter((f) =>
+          (f.yolo_objects || []).some(
+            (obj) => obj.toLowerCase() === classeAtiva.toLowerCase()
+          )
+        );
+
+  if (!fotosCarregadas.length) {
+    grid.innerHTML = "<p class='muted-text'>Nenhuma foto encontrada nesse intervalo.</p>";
+    return;
+  }
+
+  if (!filtradas.length) {
+    grid.innerHTML = `<p class='muted-text'>Nenhum card encontrado com a classe "<strong>${classeAtiva}</strong>".</p>`;
+    return;
+  }
+
+  grid.innerHTML = filtradas
+    .map((f) => {
+      const tags = (f.yolo_objects || [])
+        .map((obj) => `<span class="badge">${obj}</span>`)
+        .join("");
+      const m = f.medicao_pareada;
+      const sensorHtml = m
+        ? `<div class="sensor-box">
+             <div class="sensor-header">
+               <span title="UTC: ${m.timestamp}">Sensor: ${formatarDataLocal(m.timestamp)}</span>
+               <span>Δ ${m.diferenca_segundos}s</span>
+             </div>
+             <div class="sensor-grid">
+               <div class="metric">
+                 <span class="metric-name">Temperatura</span>
+                 <span class="metric-val temp">${m.temperature} °C</span>
+               </div>
+               <div class="metric">
+                 <span class="metric-name">Umidade</span>
+                 <span class="metric-val hum">${m.humidity} %</span>
+               </div>
+               <div class="metric">
+                 <span class="metric-name">Pressão</span>
+                 <span class="metric-val press">${m.pressure} hPa</span>
+               </div>
+               <div class="metric">
+                 <span class="metric-name">RSSI</span>
+                 <span class="metric-val rssi">${m.rssi} dBm</span>
+               </div>
+             </div>
+           </div>`
+        : `<div class="sensor-box muted-text">Sem medição dentro de ±5 min.</div>`;
+
+      const deleteBtnHtml =
+        role === "admin"
+          ? `<button type="button" class="btn-delete-foto" data-key="${f.arquivo}" title="Excluir foto">Excluir</button>`
+          : "";
+
+      return `
+        <article class="foto-card">
+          <div class="foto-media">
+            <img
+              class="foto-zoom-trigger"
+              data-arquivo="${f.arquivo}"
+              src="${f.imagem_url}?token=${encodeURIComponent(token)}"
+              alt="${f.arquivo}"
+              title="Clique para ampliar e ver metadados EXIF + telemetria"
+              loading="lazy"
+            />
+            ${deleteBtnHtml}
+            <span class="foto-time-badge" title="UTC: ${f.captured_at}">${formatarDataLocal(f.captured_at)}</span>
+          </div>
+          <div class="foto-body">
+            <div class="badges-row">${tags || '<span class="badge">none</span>'}</div>
+            <div class="ocr-line"><strong>OCR:</strong> ${f.ocr_text || '<em class="muted-text">nenhum texto</em>'}</div>
+            ${sensorHtml}
+          </div>
+        </article>
+      `;
+    })
+    .join("");
+}
+
+function abrirModalFoto(arquivo) {
+  const token = localStorage.getItem("jwt_token");
+  const foto = fotosCarregadas.find((item) => item.arquivo === arquivo);
+  if (!foto) return;
+
+  const modal = document.getElementById("foto-modal");
+  const img = document.getElementById("modal-img");
+  const details = document.getElementById("modal-details");
+
+  img.src = `${foto.imagem_url}?token=${encodeURIComponent(token)}`;
+  img.alt = foto.arquivo;
+
+  const tags = (foto.yolo_objects || [])
+    .map((obj) => `<span class="badge">${obj}</span>`)
+    .join("");
+
+  const exifExtra = foto.exif || {};
+  const linhasExifExtras = Object.entries(exifExtra)
+    .map(
+      ([chave, valor]) =>
+        `<div class="meta-row"><span>${chave}</span><strong>${valor}</strong></div>`
+    )
+    .join("");
+
+  const m = foto.medicao_pareada;
+  const telemetriaModal = m
+    ? `
+      <div class="modal-section">
+        <h4>Telemetria Pareada (±5 min)</h4>
+        <div class="meta-list">
+          <div class="meta-row"><span>Sensor ID</span><strong>${m.sensor_id || "—"}</strong></div>
+          <div class="meta-row"><span>Timestamp Local</span><strong>${formatarDataLocal(m.timestamp)}</strong></div>
+          <div class="meta-row"><span>Timestamp UTC</span><strong>${m.timestamp}</strong></div>
+          <div class="meta-row"><span>Diferença Temporal</span><strong>Δ ${m.diferenca_segundos}s</strong></div>
+        </div>
+        <div class="sensor-grid" style="margin-top: 0.65rem;">
+          <div class="metric">
+            <span class="metric-name">Temperatura</span>
+            <span class="metric-val temp">${m.temperature} °C</span>
+          </div>
+          <div class="metric">
+            <span class="metric-name">Umidade</span>
+            <span class="metric-val hum">${m.humidity} %</span>
+          </div>
+          <div class="metric">
+            <span class="metric-name">Pressão</span>
+            <span class="metric-val press">${m.pressure} hPa</span>
+          </div>
+          <div class="metric">
+            <span class="metric-name">RSSI</span>
+            <span class="metric-val rssi">${m.rssi} dBm</span>
+          </div>
+        </div>
+      </div>`
+    : `<div class="modal-section"><p class="muted-text">Sem medição pareada dentro da janela de ±5 min.</p></div>`;
+
+  details.innerHTML = `
+    <div class="modal-section">
+      <h4>Metadados EXIF & Arquivo</h4>
+      <div class="meta-list">
+        <div class="meta-row"><span>Arquivo S3</span><strong>${foto.arquivo}</strong></div>
+        <div class="meta-row"><span>EXIF DateTimeOriginal (Local)</span><strong>${formatarDataLocal(foto.captured_at)}</strong></div>
+        <div class="meta-row"><span>EXIF DateTimeOriginal (UTC)</span><strong>${foto.captured_at || "—"}</strong></div>
+        ${linhasExifExtras}
+      </div>
+    </div>
+
+    <div class="modal-section">
+      <h4>Visão Computacional (YOLOv8 + OCR)</h4>
+      <div class="badges-row" style="margin-bottom: 0.6rem;">${tags || '<span class="badge">none</span>'}</div>
+      <div class="ocr-line"><strong>Texto OCR:</strong> ${foto.ocr_text || '<em class="muted-text">nenhum texto detectado</em>'}</div>
+    </div>
+
+    ${telemetriaModal}
+  `;
+
+  modal.classList.remove("hidden");
+  document.body.style.overflow = "hidden";
+}
+
+function fecharModalFoto() {
+  document.getElementById("foto-modal").classList.add("hidden");
+  document.body.style.overflow = "";
+}
+
+function renderizarResultados(data, token) {
   const resumo = document.getElementById("resumo-box");
   resumo.classList.remove("hidden");
   resumo.innerHTML = `
@@ -280,65 +482,7 @@ function renderizarResultados(data, token) {
     </div>
   `;
 
-  const grid = document.getElementById("fotos-grid");
-  if (!data.fotos.length) {
-    grid.innerHTML = "<p class='muted-text'>Nenhuma foto encontrada nesse intervalo.</p>";
-  } else {
-    grid.innerHTML = data.fotos
-      .map((f) => {
-        const tags = (f.yolo_objects || [])
-          .map((obj) => `<span class="badge">${obj}</span>`)
-          .join("");
-        const m = f.medicao_pareada;
-        const sensorHtml = m
-          ? `<div class="sensor-box">
-               <div class="sensor-header">
-                 <span title="UTC: ${m.timestamp}">Sensor: ${formatarDataLocal(m.timestamp)}</span>
-                 <span>Δ ${m.diferenca_segundos}s</span>
-               </div>
-               <div class="sensor-grid">
-                 <div class="metric">
-                   <span class="metric-name">Temperatura</span>
-                   <span class="metric-val temp">${m.temperature} °C</span>
-                 </div>
-                 <div class="metric">
-                   <span class="metric-name">Umidade</span>
-                   <span class="metric-val hum">${m.humidity} %</span>
-                 </div>
-                 <div class="metric">
-                   <span class="metric-name">Pressão</span>
-                   <span class="metric-val press">${m.pressure} hPa</span>
-                 </div>
-                 <div class="metric">
-                   <span class="metric-name">RSSI</span>
-                   <span class="metric-val rssi">${m.rssi} dBm</span>
-                 </div>
-               </div>
-             </div>`
-          : `<div class="sensor-box muted-text">Sem medição dentro de ±5 min.</div>`;
-
-        const deleteBtnHtml =
-          role === "admin"
-            ? `<button type="button" class="btn-delete-foto" data-key="${f.arquivo}" title="Excluir foto">Excluir</button>`
-            : "";
-
-        return `
-          <article class="foto-card">
-            <div class="foto-media">
-              <img src="${f.imagem_url}?token=${encodeURIComponent(token)}" alt="${f.arquivo}" loading="lazy" />
-              ${deleteBtnHtml}
-              <span class="foto-time-badge" title="UTC: ${f.captured_at}">${formatarDataLocal(f.captured_at)}</span>
-            </div>
-            <div class="foto-body">
-              <div class="badges-row">${tags || '<span class="badge">none</span>'}</div>
-              <div class="ocr-line"><strong>OCR:</strong> ${f.ocr_text || '<em class="muted-text">nenhum texto</em>'}</div>
-              ${sensorHtml}
-            </div>
-          </article>
-        `;
-      })
-      .join("");
-  }
+  renderizarCardsFotos(token);
 
   const tbody = document.getElementById("medicoes-tbody");
   tbody.innerHTML = data.medicoes
@@ -370,11 +514,51 @@ document.addEventListener("DOMContentLoaded", () => {
     if (e.key === "Enter") autenticar();
   });
 
+  // Atalhos de período
+  document.querySelectorAll(".btn-chip").forEach((btn) => {
+    btn.addEventListener("click", () => aplicarAtalhoPeriodo(btn.dataset.preset));
+  });
+
+  // Remove destaque de atalho quando usuário digita data manualmente
+  ["inicio", "fim"].forEach((id) => {
+    document.getElementById(id).addEventListener("input", () => {
+      document.querySelectorAll(".btn-chip").forEach((btn) => btn.classList.remove("active"));
+    });
+  });
+
+  // Filtro por classe nos cards carregados
+  document.getElementById("class-filter-bar").addEventListener("click", (e) => {
+    const btn = e.target.closest(".btn-filter");
+    if (!btn) return;
+    classeAtiva = btn.dataset.class;
+    document.querySelectorAll(".btn-filter").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+    });
+    const token = localStorage.getItem("jwt_token");
+    if (token) renderizarCardsFotos(token);
+  });
+
+  // Cliques nos cards: excluir (admin) ou abrir modal de zoom
   document.getElementById("fotos-grid").addEventListener("click", (e) => {
-    const btn = e.target.closest(".btn-delete-foto");
-    if (btn && btn.dataset.key) {
-      excluirFoto(btn.dataset.key);
+    const btnDelete = e.target.closest(".btn-delete-foto");
+    if (btnDelete && btnDelete.dataset.key) {
+      excluirFoto(btnDelete.dataset.key);
+      return;
     }
+
+    const imgZoom = e.target.closest(".foto-zoom-trigger");
+    if (imgZoom && imgZoom.dataset.arquivo) {
+      abrirModalFoto(imgZoom.dataset.arquivo);
+    }
+  });
+
+  // Fechar modal
+  document.getElementById("btn-close-modal").addEventListener("click", fecharModalFoto);
+  document.getElementById("foto-modal").addEventListener("click", (e) => {
+    if (e.target.id === "foto-modal") fecharModalFoto();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") fecharModalFoto();
   });
 
   inicializarSessao();

@@ -236,6 +236,54 @@ body {
   margin-bottom: 1.25rem;
 }
 
+/* ATALHOS DE PERÍODO */
+.preset-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-bottom: 0.75rem;
+}
+
+.preset-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.preset-group,
+.filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.btn-chip,
+.btn-filter {
+  background: var(--surface-elevated);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  padding: 0.35rem 0.75rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border-radius: 6px;
+}
+
+.btn-chip:hover,
+.btn-filter:hover {
+  border-color: var(--cyan);
+  color: var(--text);
+}
+
+.btn-chip.active,
+.btn-filter.active {
+  background: var(--cyan-soft);
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
 /* FORM CONTROLS */
 .row,
 .query-bar {
@@ -411,6 +459,19 @@ button:active {
   margin-top: 1.6rem;
 }
 
+.section-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 0.9rem;
+}
+
+.section-header-row .section-subtitle {
+  margin: 0;
+}
+
 .section-subtitle {
   font-size: 0.88rem;
   text-transform: uppercase;
@@ -475,6 +536,12 @@ button:active {
   height: 100%;
   object-fit: cover;
   display: block;
+  cursor: zoom-in;
+  transition: transform 0.2s ease;
+}
+
+.foto-media img:hover {
+  transform: scale(1.03);
 }
 
 .foto-time-badge {
@@ -490,6 +557,7 @@ button:active {
   font-variant-numeric: tabular-nums;
   padding: 0.25rem 0.55rem;
   border-radius: 5px;
+  pointer-events: none;
 }
 
 .foto-body {
@@ -614,4 +682,135 @@ th {
 
 tbody tr:hover {
   background: rgba(34, 173, 246, 0.05);
+}
+
+/* MODAL DE ZOOM */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(6, 8, 12, 0.84);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+}
+
+.modal-box {
+  background: var(--surface);
+  border: 1px solid var(--border-hover);
+  border-radius: 12px;
+  width: 100%;
+  max-width: 1060px;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.85rem 1.2rem;
+  background: var(--surface-elevated);
+  border-bottom: 1px solid var(--border);
+}
+
+.modal-header h3 {
+  margin: 0;
+  font-size: 0.98rem;
+  color: var(--text);
+}
+
+.btn-modal-close {
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.5rem;
+  line-height: 1;
+  padding: 0.15rem 0.55rem;
+}
+
+.btn-modal-close:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.modal-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr);
+  overflow-y: auto;
+}
+
+.modal-image-pane {
+  background: #080a0e;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  border-right: 1px solid var(--border);
+}
+
+.modal-image-pane img {
+  max-width: 100%;
+  max-height: 74vh;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.modal-details-pane {
+  padding: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  overflow-y: auto;
+}
+
+.modal-section h4 {
+  margin: 0 0 0.55rem;
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--cyan);
+}
+
+.meta-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.meta-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.42rem 0.65rem;
+  font-size: 0.8rem;
+}
+
+.meta-row span {
+  color: var(--text-muted);
+}
+
+.meta-row strong {
+  color: var(--text);
+  text-align: right;
+  word-break: break-all;
+}
+
+@media (max-width: 820px) {
+  .modal-content {
+    grid-template-columns: 1fr;
+  }
+
+  .modal-image-pane {
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
 }

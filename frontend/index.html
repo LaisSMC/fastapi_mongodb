@@ -87,6 +87,15 @@
           <span class="status-dot">Sincronizado</span>
         </div>
 
+        <div class="preset-bar">
+          <span class="preset-label">Atalhos de período:</span>
+          <div class="preset-group">
+            <button type="button" class="btn-chip" data-preset="24h">Últimas 24h</button>
+            <button type="button" class="btn-chip" data-preset="7d">Últimos 7 dias</button>
+            <button type="button" class="btn-chip" data-preset="month">Este mês</button>
+          </div>
+        </div>
+
         <div class="query-bar">
           <div class="field">
             <label for="inicio">Início (Horário Local)</label>
@@ -103,7 +112,15 @@
         <div id="resumo-box" class="summary hidden"></div>
 
         <div class="section-block">
-          <h3 class="section-subtitle">Registros Visuais & Telemetria Pareada</h3>
+          <div class="section-header-row">
+            <h3 class="section-subtitle">Registros Visuais & Telemetria Pareada</h3>
+            <div id="class-filter-bar" class="filter-group" role="group" aria-label="Filtrar cards por classe">
+              <button type="button" class="btn-filter active" data-class="todos">Todos</button>
+              <button type="button" class="btn-filter" data-class="potted plant">potted plant</button>
+              <button type="button" class="btn-filter" data-class="vase">vase</button>
+              <button type="button" class="btn-filter" data-class="cup">cup</button>
+            </div>
+          </div>
           <div id="fotos-grid" class="grid-fotos"></div>
         </div>
 
@@ -127,6 +144,22 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- MODAL DE ZOOM (FOTO + EXIF + TELEMETRIA) -->
+  <div id="foto-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="modal-title">Inspeção Visual & Metadados</h3>
+        <button id="btn-close-modal" type="button" class="btn-modal-close" aria-label="Fechar modal">&times;</button>
+      </div>
+      <div class="modal-content">
+        <div class="modal-image-pane">
+          <img id="modal-img" src="" alt="Foto ampliada" />
+        </div>
+        <div id="modal-details" class="modal-details-pane"></div>
+      </div>
+    </div>
   </div>
 
   <script src="app.js"></script>
